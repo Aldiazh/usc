@@ -1,11 +1,11 @@
-import React, { Suspense, useEffect, useState, useCallback, useRef } from 'react';
+import React, { Suspense, useState, useCallback, useRef } from 'react';
 import { toast, Toaster } from 'sonner';
-import api from '../lib/api';
-import { cachedGet, clearApiCache, SHORT_CACHE_TTL, STATS_CACHE_TTL } from '../lib/apiCache';
+import { useUsers, useUserStats, useDeleteUser, useToggleUserActive } from '../lib/query/users';
+import { User } from '../types/user';
 
 const CreateUserModal = React.lazy(() => import('../components/CreateUserModal'));
 
-const roleConfig = {
+const roleConfig: any = {
   admin: { bg: 'bg-red-900/30', border: 'border-red-700/50', text: 'text-red-400', icon: 'shield_person' },
   host: { bg: 'bg-yellow-900/30', border: 'border-yellow-700/50', text: 'text-yellow-400', icon: 'tv_signin' },
   participant: { bg: 'bg-blue-900/30', border: 'border-blue-700/50', text: 'text-blue-400', icon: 'person' },
@@ -14,17 +14,13 @@ const roleConfig = {
 const selectClass = "bg-[#131314] hover:bg-[#1f1f20] border border-[#353436] text-gray-200 rounded-md px-4 py-2.5 text-xs font-bold tracking-wider focus:outline-none focus:border-[#7a33ff] focus:ring-1 focus:ring-[#7a33ff] shrink-0 cursor-pointer transition-all shadow-sm appearance-none pr-10 bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%239ca3af%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%226%209%2012%2015%2018%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E')] bg-[length:16px] bg-[right_12px_center] bg-no-repeat uppercase";
 
 export default function UserManagement() {
-  const [users, setUsers] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [filters, setFilters] = useState({ role: '', is_active: '' });
   const [page, setPage] = useState(1);
-  const [pagination, setPagination] = useState(null);
-  const [stats, setStats] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
-  const [editingUser, setEditingUser] = useState(null);
-  const searchTimerRef = useRef(null);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const searchTimerRef = useRef<any>(null);
 
   // Debounce search input (400ms)
   const handleSearchChange = useCallback((value) => {
@@ -36,59 +32,43 @@ export default function UserManagement() {
     }, 400);
   }, []);
 
-  const fetchUsers = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const params = { page, per_page: 15 };
-      if (debouncedSearch) params.search = debouncedSearch;
-      if (filters.role) params.role = filters.role;
-      if (filters.is_active !== '') params.is_active = filters.is_active;
+  const { data: usersData, isPending: isLoading } = useUsers({
+    page,
+    per_page: 15,
+    search: debouncedSearch || undefined,
+    role: filters.role || undefined,
+    is_active: filters.is_active !== '' ? filters.is_active : undefined,
+  });
 
-      const res = await cachedGet('/admin/users', { params }, SHORT_CACHE_TTL);
-      setUsers(res.data.data || []);
-      setPagination({ current_page: res.data.current_page, last_page: res.data.last_page, total: res.data.total });
-    } catch (err) {
-      toast.error('Failed to load users');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [page, debouncedSearch, filters]);
+  const { data: stats } = useUserStats();
 
-  const fetchStats = useCallback(async () => {
-    try {
-      const res = await cachedGet('/admin/users/stats', {}, STATS_CACHE_TTL);
-      setStats(res.data);
-    } catch { /* silent */ }
-  }, []);
+  const deleteUserMutation = useDeleteUser();
+  const toggleActiveMutation = useToggleUserActive();
 
-  useEffect(() => { fetchUsers(); }, [fetchUsers]);
-  useEffect(() => { fetchStats(); }, []);
+  const users = usersData?.data || [];
+  const pagination = usersData ? {
+    current_page: usersData.current_page,
+    last_page: usersData.last_page,
+    total: usersData.total
+  } : null;
 
-  const deleteUser = async (id) => {
+  const deleteUser = async (id: number) => {
     if (!confirm('Hapus user ini? Tindakan ini tidak bisa dibatalkan.')) return;
     try {
-      await api.delete(`/admin/users/${id}`);
+      await deleteUserMutation.mutateAsync(id);
       toast.success('User dihapus');
-      clearApiCache('/admin/users');
-      fetchUsers();
-      fetchStats();
     } catch { toast.error('Gagal menghapus user'); }
   };
 
-  const toggleActive = async (user) => {
+  const toggleActive = async (user: User) => {
     try {
-      await api.patch(`/admin/users/${user.id}/toggle-active`);
+      await toggleActiveMutation.mutateAsync(user.id);
       toast.success(`User ${user.is_active ? 'dinonaktifkan' : 'diaktifkan'}`);
-      clearApiCache('/admin/users');
-      fetchUsers();
-      fetchStats();
     } catch { toast.error('Gagal mengubah status user'); }
   };
 
   const handleSuccess = () => {
-    clearApiCache('/admin/users');
-    fetchUsers();
-    fetchStats();
+    // TanStack Query handles invalidation
   };
 
   return (
@@ -177,7 +157,7 @@ export default function UserManagement() {
             <p className="text-sm mt-2">Create users to get started</p>
           </div>
         ) : (
-          users.map((user) => {
+          users.map((user: User) => {
             const rc = roleConfig[user.role] || roleConfig.participant;
             return (
               <div key={user.id} className={`border bg-[#1a1a1c] rounded p-4 hover:border-[#4a4456] transition-colors group ${
@@ -278,7 +258,7 @@ export default function UserManagement() {
   );
 }
 
-function StatCard({ label, value, icon, color }) {
+function StatCard({ label, value, icon, color }: any) {
   return (
     <div className="border border-[#2a2a2b] bg-[#1a1a1c] rounded-lg p-4 relative overflow-hidden group hover:border-[#4a4456] transition-colors">
       <p className="text-[10px] font-bold tracking-widest text-gray-500 uppercase mb-1">{label}</p>

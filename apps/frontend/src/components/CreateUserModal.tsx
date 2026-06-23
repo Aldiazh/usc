@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { toast } from 'sonner';
-import api from '../lib/api';
+import { useCreateUser, useUpdateUser } from '../lib/query/users';
+import { UserPayload } from '../types/user';
 
-const defaultForm = {
+const defaultForm: UserPayload = {
   name: '',
   username: '',
   password: '',
@@ -11,12 +12,15 @@ const defaultForm = {
   is_active: true,
 };
 
-export default function CreateUserModal({ isOpen, onClose, onSuccess, editingUser }) {
-  const [form, setForm] = useState({ ...defaultForm });
-  const [isLoading, setIsLoading] = useState(false);
+export default function CreateUserModal({ isOpen, onClose, onSuccess, editingUser }: any) {
+  const [form, setForm] = useState<UserPayload>({ ...defaultForm });
   const [showPassword, setShowPassword] = useState(false);
 
+  const createUserMutation = useCreateUser();
+  const updateUserMutation = useUpdateUser();
+
   const isEditing = !!editingUser;
+  const isLoading = createUserMutation.isPending || updateUserMutation.isPending;
 
   useEffect(() => {
     if (editingUser) {
@@ -35,11 +39,11 @@ export default function CreateUserModal({ isOpen, onClose, onSuccess, editingUse
 
   if (!isOpen) return null;
 
-  const handleChange = (field, value) => {
+  const handleChange = (field: keyof UserPayload, value: any) => {
     setForm(prev => ({ ...prev, [field]: value }));
   };
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!form.name.trim()) {
@@ -52,36 +56,32 @@ export default function CreateUserModal({ isOpen, onClose, onSuccess, editingUse
       return;
     }
 
-    setIsLoading(true);
+    const payload: UserPayload = {
+      name: form.name,
+      username: form.username || null,
+      role: form.role,
+      institution: form.institution || null,
+      is_active: form.is_active,
+    };
+
+    if (form.password) {
+      payload.password = form.password;
+    }
+
     try {
-      const payload = {
-        name: form.name,
-        username: form.username || null,
-        role: form.role,
-        institution: form.institution || null,
-        is_active: form.is_active,
-      };
-
-      if (form.password) {
-        payload.password = form.password;
-      }
-
       if (isEditing) {
-        await api.put(`/admin/users/${editingUser.id}`, payload);
+        await updateUserMutation.mutateAsync({ id: editingUser.id, payload });
         toast.success('User berhasil diperbarui');
       } else {
-        payload.password = form.password;
-        await api.post('/admin/users', payload);
+        await createUserMutation.mutateAsync(payload);
         toast.success('User berhasil dibuat');
       }
 
       onSuccess?.();
       onClose();
-    } catch (err) {
-      const msg = err.response?.data?.message || 'Gagal menyimpan user';
+    } catch (err: any) {
+      const msg = err.response?.data?.message || err.message || 'Gagal menyimpan user';
       toast.error(msg);
-    } finally {
-      setIsLoading(false);
     }
   };
 
